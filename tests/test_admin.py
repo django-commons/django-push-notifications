@@ -3,14 +3,35 @@ from unittest import mock, skipIf
 
 from django.contrib import messages
 from django.contrib.admin import AdminSite
+from django.contrib.auth import get_user_model
 from django.http import HttpRequest
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from firebase_admin.messaging import BatchResponse, Message, SendResponse, UnregisteredError
 
 from push_notifications.admin import DeviceAdmin, GCMDeviceAdmin, WebPushDeviceAdmin
 from push_notifications.models import APNSDevice, GCMDevice, WebPushDevice, WNSDevice
 from push_notifications.wns import WNSNotificationResponseError
 from tests import responses
+
+
+class DeviceAdminChangelistTestCase(TestCase):
+	def test_changelist_does_not_query_user_per_device(self):
+		request = RequestFactory().get("/")
+		request.user = get_user_model().objects.create_superuser("admin", "", "pw")
+		for model, admin_class in (
+			(APNSDevice, DeviceAdmin),
+			(GCMDevice, GCMDeviceAdmin),
+			(WebPushDevice, WebPushDeviceAdmin),
+		):
+			for i in range(5):
+				user = get_user_model().objects.create_user("{}{}".format(model.__name__, i))
+				model.objects.create(user=user)
+			model_admin = admin_class(model, AdminSite())
+			with self.subTest(model=model.__name__), self.assertNumQueries(3):
+				changelist = model_admin.get_changelist_instance(request)
+				for device in changelist.result_list:
+					str(device)
+					device.user
 
 
 class WebPushDeviceAdminTestCase(TestCase):
